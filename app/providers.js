@@ -45,10 +45,10 @@ export function AuthProvider({ children }) {
   );
 
   const signup = useCallback(
-    async ({ name, email, password }) => {
+    async ({ name, email, password, role }) => {
       const data = await apiRequest("/api/auth/signup", {
         method: "POST",
-        body: { name, email, password },
+        body: { name, email, password, role },
       });
       setSession(data);
       return data;

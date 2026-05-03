@@ -13,7 +13,7 @@ function NavLink({ href, children }) {
       className={
         active
           ? "text-sm font-medium text-foreground"
-          : "text-sm text-foreground/70 hover:text-foreground"
+          : "text-sm text-foreground/70 transition hover:text-foreground"
       }
     >
       {children}
@@ -27,19 +27,19 @@ export default function NavBar() {
   const role = user?.role;
 
   return (
-    <header className="border-b bg-background/80">
-      <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-4 py-2.5">
+    <header className="sticky top-0 z-40 border-b border-pink-100 bg-white/70 backdrop-blur">
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-3">
         <div className="flex items-center gap-4">
-          <Link href="/" className="font-semibold">
-            Task Manager
+          <Link href="/" className="text-lg font-semibold tracking-tight">
+            <span className="font-[var(--font-display)]">Team</span> Task
+            Manager
           </Link>
           {isAuthenticated ? (
-            <nav className="flex items-center gap-4">
+            <nav className="hidden items-center gap-4 md:flex">
               <NavLink href="/dashboard">Dashboard</NavLink>
               <NavLink href="/projects">Projects</NavLink>
               <NavLink href="/tasks">Tasks</NavLink>
               {role === "Admin" ? <NavLink href="/users">Users</NavLink> : null}
-              <NavLink href="/api-docs">API Docs</NavLink>
             </nav>
           ) : null}
         </div>
@@ -52,7 +52,7 @@ export default function NavBar() {
                 {role ? ` • ${role}` : ""}
               </div>
               <button
-                className="rounded-md border px-3 py-1.5 text-sm hover:bg-foreground/5"
+                className="rounded-full border border-pink-200 px-3 py-1.5 text-sm text-foreground/80 transition hover:border-pink-400 hover:text-foreground"
                 onClick={() => {
                   logout();
                   router.push("/login");
@@ -65,13 +65,13 @@ export default function NavBar() {
             <div className="flex items-center gap-3">
               <Link
                 href="/login"
-                className="rounded-md border px-3 py-1.5 text-sm hover:bg-foreground/5"
+                className="rounded-full border border-pink-200 px-3 py-1.5 text-sm text-foreground/80 transition hover:border-pink-400 hover:text-foreground"
               >
                 Login
               </Link>
               <Link
                 href="/signup"
-                className="rounded-md border px-3 py-1.5 text-sm hover:bg-foreground/5"
+                className="rounded-full bg-pink-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm shadow-pink-200 transition hover:bg-pink-400"
               >
                 Signup
               </Link>

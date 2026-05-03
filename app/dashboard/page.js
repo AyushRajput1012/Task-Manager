@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
 import { useAuth } from "@/app/providers";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, asArray } from "@/lib/api";
 import { isOverdue } from "@/lib/model";
 
 export default function DashboardPage() {
@@ -20,7 +20,7 @@ export default function DashboardPage() {
       try {
         const data = await apiRequest("/api/tasks", { token });
         if (!alive) return;
-        setTasks(Array.isArray(data) ? data : []);
+        setTasks(asArray(data, ["tasks", "data"]));
       } catch (err) {
         if (!alive) return;
         setError(err?.message || "Failed to load tasks");

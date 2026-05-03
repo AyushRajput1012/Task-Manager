@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
 import { useAuth } from "@/app/providers";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, asArray } from "@/lib/api";
 import { formatDateTime, getId } from "@/lib/model";
 
 export default function UsersPage() {
@@ -11,6 +11,8 @@ export default function UsersPage() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const displayName = user?.name || user?.email || "there";
 
   useEffect(() => {
     let alive = true;
@@ -20,7 +22,7 @@ export default function UsersPage() {
       try {
         const data = await apiRequest("/api/users", { token });
         if (!alive) return;
-        setUsers(Array.isArray(data) ? data : []);
+        setUsers(asArray(data, ["users", "data"]));
       } catch (err) {
         if (!alive) return;
         setError(err?.message || "Failed to load users");
@@ -38,7 +40,7 @@ export default function UsersPage() {
     return (
       <RequireAuth>
         <main className="mx-auto w-full max-w-5xl px-4 py-8">
-          <h1 className="text-2xl font-semibold">Users</h1>
+          <h1 className="text-2xl font-semibold">Hello {displayName}</h1>
           <p className="mt-2 text-sm text-foreground/70">Admins only.</p>
         </main>
       </RequireAuth>
@@ -48,7 +50,7 @@ export default function UsersPage() {
   return (
     <RequireAuth>
       <main className="mx-auto w-full max-w-5xl px-4 py-8">
-        <h1 className="text-2xl font-semibold">Users</h1>
+        <h1 className="text-2xl font-semibold">Hello {displayName}</h1>
         <p className="mt-1 text-sm text-foreground/70">List of users.</p>
 
         {loading ? (

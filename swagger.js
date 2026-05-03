@@ -3,7 +3,7 @@
  *
  * Why this file exists in the frontend repo:
  * - The app can render API docs (Swagger UI) and keep endpoints/schemas in one place.
- * - The previous version used `swagger-jsdoc` and backend route annotations that don't exist here.
+ * - We avoid backend-only tooling like `swagger-jsdoc` here.
  */
 
 const DEFAULT_BACKEND_URL =
@@ -27,12 +27,7 @@ const baseSpec = {
       description: "Direct backend",
     },
   ],
-  tags: [
-    { name: "Auth" },
-    { name: "Users" },
-    { name: "Projects" },
-    { name: "Tasks" },
-  ],
+  tags: [{ name: "Auth" }, { name: "Users" }, { name: "Projects" }, { name: "Tasks" }],
   components: {
     securitySchemes: {
       bearerAuth: {
@@ -93,10 +88,7 @@ const baseSpec = {
           name: { type: "string", example: "Website Redesign" },
           description: { type: "string", example: "Refresh marketing site." },
           createdBy: { $ref: "#/components/schemas/User" },
-          teamMembers: {
-            type: "array",
-            items: { $ref: "#/components/schemas/User" },
-          },
+          teamMembers: { type: "array", items: { $ref: "#/components/schemas/User" } },
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
         },
@@ -136,7 +128,11 @@ const baseSpec = {
           status: { type: "string", enum: ["Pending", "In Progress", "Completed"] },
           assignedTo: { type: "string", example: "6639b7f1a8f2d8a1c1234567" },
           projectId: { type: "string", example: "6639b8a6a8f2d8a1c1234567" },
-          deadline: { type: "string", format: "date-time", example: "2026-05-10T12:00:00.000Z" },
+          deadline: {
+            type: "string",
+            format: "date-time",
+            example: "2026-05-10T12:00:00.000Z",
+          },
         },
       },
       TaskUpdate: {
@@ -151,15 +147,11 @@ const baseSpec = {
       },
       ErrorResponse: {
         type: "object",
-        properties: {
-          message: { type: "string" },
-        },
+        properties: { message: { type: "string" } },
       },
       DeleteResponse: {
         type: "object",
-        properties: {
-          message: { type: "string", example: "Task deleted" },
-        },
+        properties: { message: { type: "string", example: "Task deleted" } },
       },
     },
   },
@@ -299,58 +291,11 @@ const baseSpec = {
         },
       },
     },
-    "/api/projects/{projectId}": {
-      get: {
-        tags: ["Projects"],
-        summary: "Get project by id",
-        security: [{ bearerAuth: [] }],
-        parameters: [
-          {
-            name: "projectId",
-            in: "path",
-            required: true,
-            schema: { type: "string" },
-          },
-        ],
-        responses: {
-          200: {
-            description: "Project",
-            content: {
-              "application/json": {
-                schema: { $ref: "#/components/schemas/Project" },
-              },
-            },
-          },
-          404: {
-            description: "Not found",
-            content: {
-              "application/json": {
-                schema: { $ref: "#/components/schemas/ErrorResponse" },
-              },
-            },
-          },
-        },
-      },
-    },
     "/api/tasks": {
       get: {
         tags: ["Tasks"],
         summary: "List tasks",
         security: [{ bearerAuth: [] }],
-        parameters: [
-          {
-            name: "projectId",
-            in: "query",
-            required: false,
-            schema: { type: "string" },
-          },
-          {
-            name: "status",
-            in: "query",
-            required: false,
-            schema: { type: "string" },
-          },
-        ],
         responses: {
           200: {
             description: "Tasks",

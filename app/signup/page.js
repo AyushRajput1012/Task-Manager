@@ -12,6 +12,7 @@ export default function SignupPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [role, setRole] = useState("member");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -32,7 +33,7 @@ export default function SignupPage() {
           setError("");
           setSubmitting(true);
           try {
-            await signup({ name, email, password });
+            await signup({ name, email, password, role });
             router.push("/dashboard");
           } catch (err) {
             setError(err?.message || "Signup failed");
@@ -73,6 +74,18 @@ export default function SignupPage() {
             autoComplete="new-password"
             required
           />
+        </label>
+
+        <label className="block">
+          <div className="text-sm font-medium">Role</div>
+          <select
+            className="mt-1 w-full rounded-md border px-3 py-2"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+          >
+            <option value="member">Member</option>
+            <option value="admin">Admin</option>
+          </select>
         </label>
 
         {error ? (

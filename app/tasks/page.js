@@ -3,10 +3,37 @@
 import { useEffect, useMemo, useState } from "react";
 import RequireAuth from "@/components/RequireAuth";
 import { useAuth } from "@/app/providers";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, asArray } from "@/lib/api";
 import { formatDateTime, getId, getUserLabel, toIsoFromDatetimeLocal } from "@/lib/model";
 
 const STATUSES = ["Pending", "In Progress", "Completed"];
+
+function normalizeStatus(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "Pending";
+  const lowered = raw.toLowerCase().replace(/\s+/g, "");
+  if (lowered === "pending") return "Pending";
+  if (lowered === "completed") return "Completed";
+  if (lowered === "inprogress" || lowered === "in-progress".replace(/\s+/g, "")) return "In Progress";
+  if (lowered === "in_progress") return "In Progress";
+  return raw;
+}
+
+function backendStatusCandidates(uiStatus) {
+  const normalized = normalizeStatus(uiStatus);
+  if (normalized === "Pending") return ["Pending", "pending", "PENDING"];
+  if (normalized === "Completed") return ["Completed", "completed", "COMPLETED"];
+  // Most common mismatches for "In Progress".
+  return [
+    "In Progress",
+    "InProgress",
+    "inProgress",
+    "IN_PROGRESS",
+    "in_progress",
+    "In-Progress",
+    "in-progress",
+  ];
+}
 
 export default function TasksPage() {
   const { token, user } = useAuth();
@@ -28,6 +55,37 @@ export default function TasksPage() {
 
   const userId = user?._id || user?.id || "";
 
+  const memberIdsByProjectId = useMemo(() => {
+    /** @type {Record<string, Set<string>>} */
+    const map = {};
+    for (const p of projects) {
+      const pid = getId(p);
+      if (!pid) continue;
+      const set = new Set();
+
+      const rawMembers = p?.teamMembers;
+      if (Array.isArray(rawMembers)) {
+        for (const m of rawMembers) {
+          if (m && typeof m === "object") {
+            const id = getId(m);
+            if (id) set.add(id);
+          } else if (m) {
+            set.add(String(m));
+          }
+        }
+      }
+
+      // Many backends implicitly treat createdBy as a team member.
+      if (p?.createdBy && typeof p.createdBy === "object") {
+        const id = getId(p.createdBy);
+        if (id) set.add(id);
+      }
+
+      map[pid] = set;
+    }
+    return map;
+  }, [projects]);
+
   async function loadAll() {
     setLoading(true);
     setError("");
@@ -38,19 +96,34 @@ export default function TasksPage() {
         apiRequest("/api/users", { token }).catch(() => []),
       ]);
 
-      setTasks(Array.isArray(taskData) ? taskData : []);
-      setProjects(Array.isArray(projectData) ? projectData : []);
-      setUsers(Array.isArray(userData) ? userData : []);
+      const nextTasks = asArray(taskData, ["tasks", "data"]);
+      const nextProjects = asArray(projectData, ["projects", "data"]);
+      const nextUsers = asArray(userData, ["users", "data"]);
+
+      // Some backends may return tasks outside the current user's accessible projects.
+      // Hide those rows to avoid actions failing with "Project not found".
+      const allowedProjectIds = new Set(nextProjects.map((p) => getId(p)).filter(Boolean));
+      const filteredTasks = nextTasks.filter((t) => {
+        const rawProject = t?.projectId;
+        const id = rawProject && typeof rawProject === "object" ? getId(rawProject) : String(rawProject || "");
+        if (!id) return false;
+        if (allowedProjectIds.size === 0) return true;
+        return allowedProjectIds.has(id);
+      });
+
+      setTasks(filteredTasks);
+      setProjects(nextProjects);
+      setUsers(nextUsers);
 
       // reasonable defaults for create form
-      if (!projectId && Array.isArray(projectData) && projectData.length > 0) {
-        setProjectId(getId(projectData[0]));
+      if (!projectId && nextProjects.length > 0) {
+        setProjectId(getId(nextProjects[0]));
       }
       if (!assignedTo) {
         const fallback =
-          (Array.isArray(userData) && userData.find((u) => getId(u) === userId))
+          nextUsers.find((u) => getId(u) === userId)
             ? userId
-            : (Array.isArray(userData) && userData[0] ? getId(userData[0]) : "");
+            : (nextUsers[0] ? getId(nextUsers[0]) : "");
         setAssignedTo(fallback);
       }
     } catch (err) {
@@ -75,6 +148,33 @@ export default function TasksPage() {
     [users]
   );
 
+  const eligibleUserOptions = useMemo(() => {
+    const members = memberIdsByProjectId[projectId];
+    if (!members || members.size === 0) {
+      // If we can't determine members, keep current behavior.
+      return userOptions;
+    }
+    return userOptions.filter((u) => members.has(u.id));
+  }, [memberIdsByProjectId, projectId, userOptions]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    const members = memberIdsByProjectId[projectId];
+    if (!members) return;
+
+    // If the current assignee isn't a member of the project, pick a valid one.
+    if (members.size > 0 && assignedTo && members.has(assignedTo)) return;
+
+    if (members.size > 0) {
+      if (userId && members.has(userId)) {
+        setAssignedTo(userId);
+        return;
+      }
+      const first = Array.from(members)[0] || "";
+      if (first) setAssignedTo(first);
+    }
+  }, [assignedTo, memberIdsByProjectId, projectId, userId]);
+
   return (
     <RequireAuth>
       <main className="mx-auto w-full max-w-5xl px-4 py-8">
@@ -92,6 +192,16 @@ export default function TasksPage() {
               setCreating(true);
               setError("");
               try {
+                const members = memberIdsByProjectId[projectId];
+                if (members && members.size === 0) {
+                  throw new Error(
+                    "This project has no team members. Add members to the project or create a new project (creator is added automatically)."
+                  );
+                }
+                if (members && members.size > 0 && !members.has(assignedTo)) {
+                  throw new Error("assignedTo must be a member of the project team");
+                }
+
                 const deadline = toIsoFromDatetimeLocal(deadlineLocal);
                 await apiRequest("/api/tasks", {
                   token,
@@ -99,7 +209,7 @@ export default function TasksPage() {
                   body: {
                     title,
                     description,
-                    status,
+                    status: backendStatusCandidates(status)[0],
                     assignedTo,
                     projectId,
                     deadline,
@@ -179,12 +289,12 @@ export default function TasksPage() {
                 onChange={(e) => setAssignedTo(e.target.value)}
                 required
               >
-                {userOptions.length === 0 ? (
+                {eligibleUserOptions.length === 0 ? (
                   <option value={userId || ""}>
                     {user?.name || user?.email || "Me"}
                   </option>
                 ) : (
-                  userOptions.map((u) => (
+                  eligibleUserOptions.map((u) => (
                     <option key={u.id} value={u.id}>
                       {u.label}
                     </option>
@@ -192,7 +302,7 @@ export default function TasksPage() {
                 )}
               </select>
               <div className="mt-1 text-xs text-foreground/70">
-                If users can’t be loaded, it defaults to you.
+                Only members of the selected project can be assigned.
               </div>
             </label>
 
@@ -265,7 +375,14 @@ export default function TasksPage() {
 
 function TaskRow({ task, token, onChanged }) {
   const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState(task?.status || "Pending");
+  const [status, setStatus] = useState(normalizeStatus(task?.status) || "Pending");
+  const [rowError, setRowError] = useState("");
+
+  const taskId = getId(task);
+  const taskProjectId =
+    typeof task?.projectId === "object" ? getId(task.projectId) : task?.projectId || "";
+  const taskAssignedTo =
+    typeof task?.assignedTo === "object" ? getId(task.assignedTo) : task?.assignedTo || "";
 
   const assignedLabel =
     typeof task?.assignedTo === "object"
@@ -274,6 +391,125 @@ function TaskRow({ task, token, onChanged }) {
 
   const projectLabel =
     typeof task?.projectId === "object" ? task?.projectId?.name : task?.projectId;
+
+  function formatApiError(err, fallback) {
+    const message = err?.message || fallback;
+    const data = err?.data;
+    if (!data) return message;
+    if (typeof data === "string") return `${message} (${data})`;
+    try {
+      return `${message} (${JSON.stringify(data)})`;
+    } catch {
+      return message;
+    }
+  }
+
+  async function updateTaskStatus(nextStatus) {
+    const statusCandidates = backendStatusCandidates(nextStatus);
+
+    const primaryPath = `/api/tasks/${taskId}`;
+    const scopedPath = taskProjectId ? `/api/projects/${taskProjectId}/tasks/${taskId}` : "";
+    const query = { projectId: taskProjectId || undefined };
+
+    // Try candidates across PATCH/PUT. If backend rejects status enum, retry next candidate.
+    /** @type {any} */
+    let lastErr;
+    for (const candidate of statusCandidates) {
+      const payload = {
+        status: candidate,
+        ...(taskAssignedTo ? { assignedTo: taskAssignedTo } : {}),
+        ...(taskProjectId ? { projectId: taskProjectId } : {}),
+      };
+
+      try {
+        await apiRequest(primaryPath, { token, method: "PATCH", query, body: payload });
+        return;
+      } catch (err) {
+        lastErr = err;
+        // If it's a method mismatch, try PUT.
+        if (err?.status !== 405) {
+          // If status is invalid, try another candidate without changing route.
+          const errors = err?.data?.errors;
+          const invalidStatus =
+            Array.isArray(errors) && errors.some((e) => String(e?.field || "").toLowerCase() === "status");
+          if (!invalidStatus) {
+            // If task truly isn't found, don't keep retrying with different statuses.
+            if (err?.status === 404) break;
+          }
+        }
+      }
+
+      try {
+        await apiRequest(primaryPath, { token, method: "PUT", query, body: payload });
+        return;
+      } catch (err) {
+        lastErr = err;
+        const errors = err?.data?.errors;
+        const invalidStatus =
+          Array.isArray(errors) && errors.some((e) => String(e?.field || "").toLowerCase() === "status");
+
+        if (invalidStatus) continue;
+        if (err?.status === 404) break;
+        if (err?.status !== 405) throw err;
+      }
+    }
+
+    // Only try project-scoped routes when the error indicates project scoping.
+    const projectScopingHint = /project\s+not\s+found/i.test(lastErr?.message || "");
+    if (!scopedPath || !projectScopingHint) throw lastErr;
+
+    for (const candidate of statusCandidates) {
+      const payload = {
+        status: candidate,
+        ...(taskAssignedTo ? { assignedTo: taskAssignedTo } : {}),
+        ...(taskProjectId ? { projectId: taskProjectId } : {}),
+      };
+      try {
+        await apiRequest(scopedPath, { token, method: "PATCH", body: payload });
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (err?.status !== 405) {
+          const errors = err?.data?.errors;
+          const invalidStatus =
+            Array.isArray(errors) && errors.some((e) => String(e?.field || "").toLowerCase() === "status");
+          if (invalidStatus) continue;
+          if (err?.status === 404) break;
+        }
+      }
+
+      try {
+        await apiRequest(scopedPath, { token, method: "PUT", body: payload });
+        return;
+      } catch (err) {
+        lastErr = err;
+        const errors = err?.data?.errors;
+        const invalidStatus =
+          Array.isArray(errors) && errors.some((e) => String(e?.field || "").toLowerCase() === "status");
+        if (invalidStatus) continue;
+        throw err;
+      }
+    }
+
+    throw lastErr;
+  }
+
+  async function deleteTask() {
+    const primaryPath = `/api/tasks/${taskId}`;
+    const scopedPath = taskProjectId ? `/api/projects/${taskProjectId}/tasks/${taskId}` : "";
+    const query = { projectId: taskProjectId || undefined };
+    const body = taskProjectId ? { projectId: taskProjectId } : undefined;
+
+    try {
+      await apiRequest(primaryPath, { token, method: "DELETE", query, body });
+      return;
+    } catch (err) {
+      const retryable = err?.status === 404 || err?.status === 405 || /project\s+not\s+found/i.test(err?.message || "");
+      if (!retryable || !scopedPath) throw err;
+    }
+
+    await apiRequest(scopedPath, { token, method: "DELETE" });
+  }
 
   return (
     <tr className="border-t">
@@ -298,17 +534,18 @@ function TaskRow({ task, token, onChanged }) {
       <td className="px-3 py-2">
         <div className="flex items-center gap-2">
           <button
-            className="rounded-md border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+            className="rounded-md border px-2 py-1 text-xs hover:bg-foreground/5 disabled:opacity-50"
             disabled={saving}
             onClick={async () => {
               setSaving(true);
+              setRowError("");
               try {
-                await apiRequest(`/api/tasks/${getId(task)}`, {
-                  token,
-                  method: "PUT",
-                  body: { status },
-                });
+                if (!taskId) throw new Error("Task id is missing");
+
+                await updateTaskStatus(status);
                 await onChanged();
+              } catch (err) {
+                setRowError(formatApiError(err, "Failed to update task"));
               } finally {
                 setSaving(false);
               }
@@ -317,17 +554,19 @@ function TaskRow({ task, token, onChanged }) {
             Save
           </button>
           <button
-            className="rounded-md border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+            className="rounded-md border px-2 py-1 text-xs hover:bg-foreground/5 disabled:opacity-50"
             disabled={saving}
             onClick={async () => {
               if (!confirm("Delete this task?")) return;
               setSaving(true);
+              setRowError("");
               try {
-                await apiRequest(`/api/tasks/${getId(task)}`, {
-                  token,
-                  method: "DELETE",
-                });
+                if (!taskId) throw new Error("Task id is missing");
+
+                await deleteTask();
                 await onChanged();
+              } catch (err) {
+                setRowError(formatApiError(err, "Failed to delete task"));
               } finally {
                 setSaving(false);
               }
@@ -336,6 +575,10 @@ function TaskRow({ task, token, onChanged }) {
             Delete
           </button>
         </div>
+
+        {rowError ? (
+          <div className="mt-2 text-xs text-red-600 dark:text-red-300">{rowError}</div>
+        ) : null}
       </td>
     </tr>
   );
